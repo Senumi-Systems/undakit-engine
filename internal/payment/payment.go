@@ -439,16 +439,41 @@ func (s *Service) requestSeen(ctx context.Context, site string, it Intent) bool 
 func (s *Service) Confirm(ctx context.Context, site string, c Confirmation) (Intent, ConfirmResult, error) {
 	var it Intent
 	var err error
-	if c.IntentID != "" {
-		it, err = s.Store.Get(ctx, site, c.IntentID)
-		if err == nil && it.Provider != c.Provider {
-			return Intent{}, "", ErrNotFound
+	// A provider request ID identifies the specific external prompt. When a
+	// callback carries both identifiers, resolve by that request ID first and
+	// require it to point at the same Engine intent. This prevents a stale or
+	// misrouted callback from settling a different attempt merely because its
+	// intent ID exists. The intent-ID fallback is retained for the narrow race
+	// where the provider callback arrives before Request has persisted the
+	// provider's request ID on the intent.
+	if c.ProviderRequestID != "" {
+		byRequest, requestErr := s.Store.GetByProviderRequest(ctx, site, c.Provider, c.ProviderRequestID)
+		if requestErr == nil {
+			if c.IntentID != "" && byRequest.ID != c.IntentID {
+				return byRequest, ConfirmConflict, nil
+			}
+			it = byRequest
+		} else if errors.Is(requestErr, ErrNotFound) && c.IntentID != "" {
+			it, err = s.Store.Get(ctx, site, c.IntentID)
+			if err == nil && it.ProviderRequestID != "" && it.ProviderRequestID != c.ProviderRequestID {
+				return it, ConfirmConflict, nil
+			}
+		} else {
+			err = requestErr
 		}
+	} else if c.IntentID != "" {
+		it, err = s.Store.Get(ctx, site, c.IntentID)
 	} else {
 		it, err = s.Store.GetByProviderRequest(ctx, site, c.Provider, c.ProviderRequestID)
 	}
 	if err != nil {
 		return Intent{}, "", err
+	}
+	if it.Provider != c.Provider {
+		return Intent{}, "", ErrNotFound
+	}
+	if c.ProviderRequestID != "" && it.ProviderRequestID != "" && c.ProviderRequestID != it.ProviderRequestID {
+		return it, ConfirmConflict, nil
 	}
 	want := c.State
 	if want == "" {
