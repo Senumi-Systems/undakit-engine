@@ -61,6 +61,16 @@ func TestPaymentWorkflowOutcomeSignalIsTerminalStableAndTenantScoped(t *testing.
 	if first.Event.ID != second.Event.ID {
 		t.Fatalf("retry event IDs differ: %q != %q", first.Event.ID, second.Event.ID)
 	}
+	if len(first.Event.ID) > 64 {
+		t.Fatalf("payment workflow event ID exceeds MySQL column limit: %d", len(first.Event.ID))
+	}
+	intent.ProviderReference = "RCP-LATE"
+	if err := handler.acceptPaymentWorkflowOutcome(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	if len(signals.signals) != 3 || signals.signals[2].Event.ID == first.Event.ID {
+		t.Fatal("late provider receipt must produce a distinct idempotent signal")
+	}
 	var data map[string]any
 	if err := json.Unmarshal(first.Event.Data, &data); err != nil {
 		t.Fatal(err)
@@ -69,7 +79,7 @@ func TestPaymentWorkflowOutcomeSignalIsTerminalStableAndTenantScoped(t *testing.
 		t.Fatalf("unexpected payment outcome data: %#v", data)
 	}
 	intent.State = payment.StatePending
-	if err := handler.acceptPaymentWorkflowOutcome(ctx, intent); err != nil || len(signals.signals) != 2 {
+	if err := handler.acceptPaymentWorkflowOutcome(ctx, intent); err != nil || len(signals.signals) != 3 {
 		t.Fatalf("nonterminal signal accepted: count=%d err=%v", len(signals.signals), err)
 	}
 }

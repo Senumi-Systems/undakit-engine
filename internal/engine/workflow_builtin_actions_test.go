@@ -60,7 +60,7 @@ func TestWorkflowEmailFieldAcceptsDataFieldWithEmailOption(t *testing.T) {
 	}
 }
 
-func TestStatusWorkflowOperationUsesPinnedRecordAndRevision(t *testing.T) {
+func TestStatusWorkflowOperationUsesPinnedRecordAndCurrentState(t *testing.T) {
 	input := workflow.ActionInput{Schema: statusWorkflowInputSchema, Data: json.RawMessage(`{"state_field":"status","initial_state":"Draft","transition_action":"Approve","from":"Submitted","to":"Approved","allowed_roles":["Approver"]}`)}
 	action := workflow.ActionContext{Subject: contract.SubjectRef{Kind: "Request", ID: "REQ-1", Revision: "7"}}
 	operation, err := statusWorkflowOperation(context.Background(), action, input)
@@ -79,7 +79,7 @@ func TestStatusWorkflowOperationUsesPinnedRecordAndRevision(t *testing.T) {
 	if err := json.Unmarshal(operation.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Doctype != "Request" || payload.Name != "REQ-1" || payload.Action != "Approve" || payload.ExpectedRevision != 7 {
+	if payload.Doctype != "Request" || payload.Name != "REQ-1" || payload.Action != "Approve" || payload.ExpectedRevision != 0 {
 		t.Fatalf("status transition payload = %+v", payload)
 	}
 }

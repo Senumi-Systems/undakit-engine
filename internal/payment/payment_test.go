@@ -71,6 +71,23 @@ func (s *memStore) Transition(_ context.Context, site, id string, o Outcome) (bo
 	return true, nil
 }
 
+func (s *memStore) EnrichTerminalEvidence(_ context.Context, site, id string, state State, providerRequestID, providerReference string) (Intent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.m[k(site, id)]
+	if !ok || i.State != state {
+		return Intent{}, ErrNotFound
+	}
+	if i.ProviderRequestID == "" {
+		i.ProviderRequestID = providerRequestID
+	}
+	if i.ProviderReference == "" {
+		i.ProviderReference = providerReference
+	}
+	s.m[k(site, id)] = i
+	return i, nil
+}
+
 type fake struct {
 	name  string
 	out   Outcome
@@ -194,6 +211,23 @@ func TestConfirm(t *testing.T) {
 func TestRegistryDuplicate(t *testing.T) {
 	if err := NewRegistry().Register(Cash{}); err == nil {
 		t.Fatal("duplicate must error")
+	}
+}
+
+func TestConfirmDuplicateEnrichesLateProviderReference(t *testing.T) {
+	ctx := context.Background()
+	provider := &fake{name: "async", out: Outcome{State: StatePending, ProviderRequestID: "request-1"}}
+	s := newSvc(t, provider)
+	it, err := s.Request(ctx, "tenant", "owner", in("async", "late-receipt", 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, result, err := s.Confirm(ctx, "tenant", Confirmation{Provider: "async", IntentID: it.ID, ProviderRequestID: "request-1", State: StateConfirmed}); err != nil || result != ConfirmApplied {
+		t.Fatalf("initial confirmation: result=%s err=%v", result, err)
+	}
+	got, result, err := s.Confirm(ctx, "tenant", Confirmation{Provider: "async", IntentID: it.ID, ProviderRequestID: "request-1", State: StateConfirmed, ProviderReference: "ABC123"})
+	if err != nil || result != ConfirmDuplicate || got.State != StateConfirmed || got.ProviderReference != "ABC123" {
+		t.Fatalf("late receipt was not retained: intent=%+v result=%s err=%v", got, result, err)
 	}
 }
 

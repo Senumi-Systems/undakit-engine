@@ -219,6 +219,7 @@ type Store interface {
 	GetByKey(ctx context.Context, site, key string) (Intent, error)
 	GetByProviderRequest(ctx context.Context, site, provider, reqID string) (Intent, error)
 	Transition(ctx context.Context, site, id string, o Outcome) (bool, error)
+	EnrichTerminalEvidence(ctx context.Context, site, id string, state State, providerRequestID, providerReference string) (Intent, error)
 	SavePaymentLink(ctx context.Context, site, id, url string, expiresAt time.Time) error
 }
 
@@ -458,7 +459,15 @@ func (s *Service) Confirm(ctx context.Context, site string, c Confirmation) (Int
 	}
 	if it.State != StateCreated && it.State != StatePending && it.State != StateUnknown && it.State != StateSubmitting {
 		if it.State == want {
-			return it, ConfirmDuplicate, nil
+			if (c.ProviderRequestID != "" && it.ProviderRequestID != "" && c.ProviderRequestID != it.ProviderRequestID) ||
+				(c.ProviderReference != "" && it.ProviderReference != "" && c.ProviderReference != it.ProviderReference) {
+				return it, ConfirmConflict, nil
+			}
+			updated, err := s.Store.EnrichTerminalEvidence(ctx, site, it.ID, want, c.ProviderRequestID, c.ProviderReference)
+			if err != nil {
+				return Intent{}, "", err
+			}
+			return updated, ConfirmDuplicate, nil
 		}
 		return it, ConfirmConflict, nil
 	}

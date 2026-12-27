@@ -99,6 +99,7 @@ Runtime config comes from environment variables plus site metadata in the databa
 | `UNDAKIT_DB_TYPE` | `mysql` | `mysql`, `postgres`, or `libsql` |
 | `UNDAKIT_PAYMENT_SERVICE_URL` | — | Shared integration-service base URL for `daraja` and `cashfin`; set once per Engine deployment |
 | `UNDAKIT_PAYMENT_SERVICE_TOKEN` | — | Shared bearer secret for the integration service; must match its `PAYMENT_SERVICE_SHARED_TOKEN` |
+| `UNDAKIT_PAYMENT_SERVICE_CALLBACK_SECRET` | — | Shared HMAC secret for signed payment outcome callbacks; must match integration service `PAYMENT_KORA_CALLBACK_SECRET` |
 | `UNDAKIT_ENGINE_CLOUD_PAYMENT_TOKEN_URL` | — | Cloud endpoint that exchanges the authenticated Undakit user and tenant for a short-lived payment-service token |
 | `UNDAKIT_ENGINE_CLOUD_PAYMENT_TOKEN` | — | Engine-to-Cloud credential; match Cloud's `UNDAKIT_INTEGRATION_TOKEN` |
 | `UNDAKIT_CLOUD_OIDC_ISSUER` | — | Undakit Cloud issuer used for sign-in identity linking and token delegation |

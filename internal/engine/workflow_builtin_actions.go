@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -330,10 +329,10 @@ func statusWorkflowOperation(_ context.Context, action workflow.ActionContext, i
 	if err := json.Unmarshal(input.Data, &config); err != nil {
 		return kernel.Operation{}, err
 	}
-	revision, err := strconv.ParseUint(string(action.Subject.Revision), 10, 64)
-	if err != nil || revision == 0 {
-		return kernel.Operation{}, contract.NewError(contract.CodeConflict, "record revision is unavailable for a status transition")
-	}
+	// Status transitions are validated against the current record state inside
+	// the kernel transaction. The workflow subject revision can lag behind
+	// unrelated lifecycle-hook saves (for example, attaching an order ID), so
+	// using it here would reject a still-valid transition before state checks.
 	fieldValues := map[string]any{}
 	if len(config.SignalFieldMappings) > 0 {
 		var signal map[string]any
@@ -346,7 +345,7 @@ func statusWorkflowOperation(_ context.Context, action workflow.ActionContext, i
 			}
 		}
 	}
-	payload, err := json.Marshal(kernel.WorkflowStatusTransitionPayload{Doctype: action.Subject.Kind, Name: action.Subject.ID, Action: config.TransitionAction, ExpectedRevision: revision, FieldValues: fieldValues})
+	payload, err := json.Marshal(kernel.WorkflowStatusTransitionPayload{Doctype: action.Subject.Kind, Name: action.Subject.ID, Action: config.TransitionAction, FieldValues: fieldValues})
 	if err != nil {
 		return kernel.Operation{}, contract.NewError(contract.CodeInternal, "could not encode status transition")
 	}

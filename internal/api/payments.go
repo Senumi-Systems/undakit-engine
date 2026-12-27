@@ -594,8 +594,9 @@ func (h *Handler) HandlePaymentCallback(c *gin.Context) {
 }
 
 // HandlePaymentServiceCallback accepts a normalized outcome from the shared
-// payment service. The service signs the exact JSON body with a per-tenant
-// callback secret; tenant identity comes from the Engine request/site route.
+// payment service. The service signs the exact JSON body with the configured
+// shared callback secret, or a legacy per-tenant secret; tenant identity comes
+// from the Engine request/site route and is enforced when resolving the intent.
 func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
 	database, _ := c.Get("site_db")
 	sqlDB, _ := database.(*sql.DB)
@@ -604,7 +605,11 @@ func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
 		return
 	}
 	site := c.GetString("site_name")
-	callbackSecret, err := secret.NewStore(sqlDB, h.siteDialect(c)).Get(site, "payment_service_callback_secret")
+	callbackSecret := strings.TrimSpace(os.Getenv("UNDAKIT_PAYMENT_SERVICE_CALLBACK_SECRET"))
+	var err error
+	if callbackSecret == "" {
+		callbackSecret, err = secret.NewStore(sqlDB, h.siteDialect(c)).Get(site, "payment_service_callback_secret")
+	}
 	if err != nil || strings.TrimSpace(callbackSecret) == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid callback credential"})
 		return
@@ -709,9 +714,13 @@ func (h *Handler) acceptPaymentWorkflowOutcome(c *gin.Context, intent payment.In
 	if err != nil {
 		return err
 	}
-	identity := sha256.Sum256([]byte(string(tenant) + "\x00" + intent.ID + "\x00" + string(intent.State)))
+	identity := sha256.Sum256([]byte(string(tenant) + "\x00" + intent.ID + "\x00" + string(intent.State) + "\x00" + intent.ProviderReference))
+	// MySQL stores workflow signal IDs in VARCHAR(64). Keep a distinct v3
+	// namespace so older, over-length IDs (truncated by MySQL) cannot collide
+	// with this bounded identifier. Including the receipt allows late evidence
+	// to be delivered as a distinct idempotent signal. 176 digest bits remain.
 	event := contract.EventEnvelope{
-		ID: "payment-outcome-" + hex.EncodeToString(identity[:]), Type: "undakit.payment.outcome", Version: 1,
+		ID: "payment-outcome-v3-" + hex.EncodeToString(identity[:22]), Type: "undakit.payment.outcome", Version: 1,
 		Source: "undakit.payment", Site: c.GetString("site_name"),
 		BusinessScope: contract.BusinessScope{TenantID: tenant, Kind: contract.ScopeKindTenant},
 		AggregateType: "payment_intent", AggregateID: intent.ID, OccurredAt: intent.UpdatedAt,

@@ -128,7 +128,15 @@ func (s *ExecutionStore) AcceptSignalInTx(ctx context.Context, tx *sql.Tx, signa
 	}
 	if inserted == 0 {
 		var previous string
-		if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, `SELECT payload_json FROM _undakit_workflow_signal WHERE tenant_id=? AND event_id=?`), string(signal.Tenant), signal.Event.ID).Scan(&previous); err != nil {
+		readExisting := `SELECT payload_json FROM _undakit_workflow_signal WHERE tenant_id=? AND event_id=?`
+		if s.dialect.DriverName() == "mysql" {
+			// A plain SELECT uses the transaction's repeatable-read snapshot. If
+			// INSERT IGNORE waited for a concurrent duplicate insert, that snapshot
+			// can still hide the row that caused the conflict. A locking read uses
+			// InnoDB's current read and sees the committed event before we compare it.
+			readExisting += ` FOR UPDATE`
+		}
+		if err := tx.QueryRowContext(ctx, db.Rebind(s.dialect, readExisting), string(signal.Tenant), signal.Event.ID).Scan(&previous); err != nil {
 			return 0, fmt.Errorf("read existing workflow signal identity after insert conflict: %w", err)
 		}
 		same, err := sameSignalEnvelope(previous, payload)

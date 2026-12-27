@@ -286,6 +286,26 @@ func (s *SQLStore) Transition(ctx context.Context, site, id string, o Outcome) (
 	return n == 1, nil
 }
 
+// EnrichTerminalEvidence fills provider evidence that arrived after an intent
+// was already settled. It never changes the terminal state or replaces an
+// existing provider reference.
+func (s *SQLStore) EnrichTerminalEvidence(ctx context.Context, site, id string, state State, providerRequestID, providerReference string) (Intent, error) {
+	if err := s.ensureContextColumns(ctx); err != nil {
+		return Intent{}, err
+	}
+	_, err := s.DB.ExecContext(ctx, s.q(`UPDATE _undakit_payment_intent
+		SET provider_request_id = CASE WHEN COALESCE(provider_request_id, '') = '' THEN NULLIF(?, '') ELSE provider_request_id END,
+		    provider_reference = CASE WHEN COALESCE(provider_reference, '') = '' THEN NULLIF(?, '') ELSE provider_reference END,
+		    updated_at = ?
+		WHERE site = ? AND id = ? AND state = ? AND
+		 ((? <> '' AND COALESCE(provider_request_id, '') = '') OR (? <> '' AND COALESCE(provider_reference, '') = ''))`),
+		providerRequestID, providerReference, time.Now().UTC(), site, id, string(state), providerRequestID, providerReference)
+	if err != nil {
+		return Intent{}, fmt.Errorf("payment: enrich terminal evidence: %w", err)
+	}
+	return s.Get(ctx, site, id)
+}
+
 func paymentLinkExpiry(t time.Time) string {
 	if t.IsZero() {
 		return ""
