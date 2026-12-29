@@ -125,13 +125,7 @@ func (s *Sender) SendContext(ctx context.Context, msg *Message) error {
 		return err
 	}
 
-	slog.Info("sent email",
-		"from", from,
-		"to", strings.Join(msg.To, ", "),
-		"subject", msg.Subject,
-		"host", s.Config.Host,
-		"port", smtpPort(s.Config.Port),
-	)
+	slog.Info("sent email", "recipient_count", len(msg.To))
 	return nil
 }
 
