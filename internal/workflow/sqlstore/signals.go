@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/senumi-systems/undakit-engine/contract"
 	"github.com/senumi-systems/undakit-engine/internal/db"
@@ -182,11 +183,27 @@ func sameSignalEnvelope(stored string, current []byte) (bool, error) {
 	if err := json.Unmarshal([]byte(stored), &previous); err != nil {
 		return false, fmt.Errorf("decode stored workflow signal identity: %w", err)
 	}
+	var incoming contract.EventEnvelope
+	if err := json.Unmarshal(current, &incoming); err != nil {
+		return false, fmt.Errorf("decode incoming workflow signal identity: %w", err)
+	}
+	// Payment outcome IDs are derived from the immutable payment outcome. The
+	// provider callback and a later status poll may observe that same outcome at
+	// different times, so OccurredAt is transport metadata for this event type
+	// and must not turn an idempotent redelivery into a content conflict.
+	if previous.Type == "undakit.payment.outcome" && incoming.Type == previous.Type && incoming.ID == previous.ID {
+		previous.OccurredAt = time.Time{}
+		incoming.OccurredAt = time.Time{}
+	}
 	canonical, err := canonicalSignalEnvelope(previous)
 	if err != nil {
 		return false, fmt.Errorf("canonicalize stored workflow signal identity: %w", err)
 	}
-	return string(canonical) == string(current), nil
+	incomingCanonical, err := canonicalSignalEnvelope(incoming)
+	if err != nil {
+		return false, fmt.Errorf("canonicalize incoming workflow signal identity: %w", err)
+	}
+	return string(canonical) == string(incomingCanonical), nil
 }
 
 func canonicalSignalEnvelope(event contract.EventEnvelope) ([]byte, error) {

@@ -33,6 +33,40 @@ func eventWaitFixture(t *testing.T, correlation string) (contract.WorkflowDefini
 	return definition, event, hex.EncodeToString(digest[:])
 }
 
+func TestSameSignalEnvelopeTreatsPaymentOutcomeTimestampAsDeliveryMetadata(t *testing.T) {
+	base := contract.EventEnvelope{
+		ID:   "payment-outcome-v3-0123456789abcdef0123456789abcdef0123456789ab",
+		Type: "undakit.payment.outcome", Version: 1, Source: "undakit.payment", Site: "tenant-route",
+		BusinessScope: contract.BusinessScope{TenantID: "tenant-a", Kind: contract.ScopeKindTenant},
+		OccurredAt:    time.Date(2026, 12, 29, 8, 44, 57, 0, time.UTC),
+		Data:          json.RawMessage(`{"intent_id":"intent-1","state":"confirmed","provider_reference":"RCPT-1"}`),
+	}
+	first, err := canonicalSignalEnvelope(base)
+	if err != nil {
+		t.Fatal("canonicalize first payment outcome:", err)
+	}
+	retry := base
+	retry.OccurredAt = base.OccurredAt.Add(30 * time.Second)
+	retried, err := canonicalSignalEnvelope(retry)
+	if err != nil {
+		t.Fatal("canonicalize retried payment outcome:", err)
+	}
+	same, err := sameSignalEnvelope(string(first), retried)
+	if err != nil || !same {
+		t.Fatalf("sameSignalEnvelope(payment outcome retry) = %v, %v; want true, nil", same, err)
+	}
+
+	retry.Data = json.RawMessage(`{"intent_id":"intent-1","state":"confirmed","provider_reference":"OTHER"}`)
+	retried, err = canonicalSignalEnvelope(retry)
+	if err != nil {
+		t.Fatal("canonicalize changed payment outcome:", err)
+	}
+	same, err = sameSignalEnvelope(string(first), retried)
+	if err != nil || same {
+		t.Fatalf("sameSignalEnvelope(changed payment outcome) = %v, %v; want false, nil", same, err)
+	}
+}
+
 func TestAcceptSignalAdvancesMatchingSubjectWaitAtomically(t *testing.T) {
 	database, mock, err := sqlmock.New()
 	if err != nil {
