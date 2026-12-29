@@ -66,8 +66,10 @@ func TestPaymentServiceCallbackUsesSignedIntentID(t *testing.T) {
 	signals := &captureWorkflowSignals{}
 	wake := sweep.NewWake()
 	wakeCh := wake.Subscribe()
+	workflowWake := sweep.NewWake()
+	workflowWakeCh := workflowWake.Subscribe()
 	runtime := NewSiteRuntimeServices()
-	runtime.Replace("s1", SiteRuntimeService{WorkflowSignals: signals, Wakes: tenantruntime.WakeSet{HumanWait: wake}})
+	runtime.Replace("s1", SiteRuntimeService{WorkflowSignals: signals, Wakes: tenantruntime.WakeSet{Workflow: workflowWake, HumanWait: wake}})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
@@ -98,6 +100,11 @@ func TestPaymentServiceCallbackUsesSignedIntentID(t *testing.T) {
 	case <-wakeCh:
 	default:
 		t.Fatal("payment callback did not wake event-wait recovery")
+	}
+	select {
+	case <-workflowWakeCh:
+	default:
+		t.Fatal("matched payment outcome did not wake workflow execution")
 	}
 
 	bad := httptest.NewRequest(http.MethodPost, "/webhooks/payment-service", strings.NewReader(body))

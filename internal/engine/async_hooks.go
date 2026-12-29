@@ -152,6 +152,8 @@ func (w *AsyncHookWorker) Done() <-chan struct{} {
 func (w *AsyncHookWorker) run(ctx context.Context, opts AsyncHookOptions) {
 	for {
 		var req orm.AsyncHookRequest
+		var enqueuedAt time.Time
+		var dequeuedAt time.Time
 		select {
 		case <-ctx.Done():
 			return
@@ -161,6 +163,17 @@ func (w *AsyncHookWorker) run(ctx context.Context, opts AsyncHookOptions) {
 			}
 			w.sink.releaseBytes(next.bytes)
 			req = next.request
+			enqueuedAt = next.enqueuedAt
+			dequeuedAt = time.Now()
+			if req.Doctype == "Checkout Attempt" || req.Doctype == "Sales Order" {
+				queueWait := time.Duration(0)
+				if !enqueuedAt.IsZero() {
+					queueWait = dequeuedAt.Sub(enqueuedAt)
+				}
+				slog.Info("storefront lifecycle hook dequeued", "site", req.Site, "doctype", req.Doctype,
+					"record_id", req.Doc["name"], "event", req.Event, "script", req.Rec.Name,
+					"queue_wait_ms", queueWait.Milliseconds(), "queue_depth", len(w.sink.queue))
+			}
 		}
 		if opts.Runner == nil || opts.Sites == nil {
 			slog.Warn("async hook dropped because script execution is unavailable", "site", req.Site, "script", req.Rec.Name)
@@ -242,6 +255,13 @@ func (w *AsyncHookWorker) run(ctx context.Context, opts AsyncHookOptions) {
 				execReq.OldDocument = oldDoc.ToMap()
 			}
 
+			traceStorefrontHook := req.Doctype == "Checkout Attempt" || req.Doctype == "Sales Order"
+			hookStarted := time.Now()
+			if traceStorefrontHook {
+				slog.Info("storefront lifecycle hook started", "site", req.Site, "doctype", req.Doctype,
+					"record_id", doc.Name, "event", req.Event, "script", req.Rec.Name,
+					"setup_duration_ms", hookStarted.Sub(dequeuedAt).Milliseconds())
+			}
 			result, execErr := executeAsyncHook(ctx, opts.Runner, services.ScriptStore, req.Site, execReq)
 			status := "success"
 			errMsg := ""
@@ -258,6 +278,11 @@ func (w *AsyncHookWorker) run(ctx context.Context, opts AsyncHookOptions) {
 				if err := services.ScriptStore.LogExecution(req.Site, req.Rec, req.Doctype, doc.Name, req.Event, req.User, durationMs, status, errMsg); err != nil {
 					slog.Error("async hook execution log write failed", "site", req.Site, "script", req.Rec.Name, "error", err)
 				}
+			}
+			if traceStorefrontHook {
+				slog.Info("storefront lifecycle hook finished", "site", req.Site, "doctype", req.Doctype,
+					"record_id", doc.Name, "event", req.Event, "script", req.Rec.Name,
+					"result", status, "execution_duration_ms", time.Since(hookStarted).Milliseconds())
 			}
 		}()
 	}
@@ -315,8 +340,9 @@ type asyncHookQueueSink struct {
 }
 
 type asyncHookQueueItem struct {
-	request orm.AsyncHookRequest
-	bytes   uint64
+	request    orm.AsyncHookRequest
+	bytes      uint64
+	enqueuedAt time.Time
 }
 
 type AsyncHookQueueSnapshot struct {
@@ -359,7 +385,7 @@ func (q *asyncHookQueueSink) Enqueue(ctx context.Context, req orm.AsyncHookReque
 		q.reject()
 		return ErrAsyncHookPayloadSize
 	}
-	item := asyncHookQueueItem{request: req, bytes: size}
+	item := asyncHookQueueItem{request: req, bytes: size, enqueuedAt: time.Now()}
 	for {
 		space, err := q.offer(item)
 		if err != nil || space == nil {

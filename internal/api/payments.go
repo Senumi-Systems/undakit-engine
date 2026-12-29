@@ -598,6 +598,7 @@ func (h *Handler) HandlePaymentCallback(c *gin.Context) {
 // shared callback secret, or a legacy per-tenant secret; tenant identity comes
 // from the Engine request/site route and is enforced when resolving the intent.
 func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
+	callbackStarted := time.Now()
 	database, _ := c.Get("site_db")
 	sqlDB, _ := database.(*sql.DB)
 	if sqlDB == nil {
@@ -679,12 +680,11 @@ func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
 	} else if err := h.acceptPaymentWorkflowOutcome(c, it); err != nil {
 		internalError(c, "payment workflow signal failed", err)
 		return
-	} else {
-		// Payment outcome signals must first be matched against waiting
-		// workflows. The recovery worker wakes workflow execution after it
-		// resumes a matching instance.
-		RuntimeServiceForContext(c, h.RuntimeServices, site).Wakes.HumanWait.Signal()
 	}
+	slog.Info("payment service callback processed", "site", site, "event_id", event.EventID,
+		"intent_id", it.ID, "provider", event.Provider, "state", it.State,
+		"source_doctype", it.SourceDoctype, "source_id", it.SourceID,
+		"result", result, "callback_duration_ms", time.Since(callbackStarted).Milliseconds())
 	c.JSON(http.StatusOK, gin.H{"result": result})
 }
 
@@ -693,6 +693,7 @@ func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
 // a provider retry can recover if payment confirmation committed but signal
 // acceptance did not.
 func (h *Handler) acceptPaymentWorkflowOutcome(c *gin.Context, intent payment.Intent) error {
+	started := time.Now()
 	switch intent.State {
 	case payment.StateConfirmed, payment.StateFailed, payment.StateCancelled, payment.StateExpired:
 	default:
@@ -734,8 +735,22 @@ func (h *Handler) acceptPaymentWorkflowOutcome(c *gin.Context, intent payment.In
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now().UTC()
 	}
-	_, err = services.WorkflowSignals.AcceptSignal(c.Request.Context(), workflow.Signal{Tenant: tenant, Event: event})
-	return err
+	matched, err := services.WorkflowSignals.AcceptSignal(c.Request.Context(), workflow.Signal{Tenant: tenant, Event: event})
+	if err != nil {
+		return err
+	}
+	// AcceptSignal may resume a waiting instance in its own transaction. Wake
+	// the execution worker for that committed step, and wake recovery as well
+	// so an unmatched signal can be reconsidered if its wait is registered.
+	if matched > 0 {
+		services.Wakes.Workflow.Signal()
+	}
+	services.Wakes.HumanWait.Signal()
+	slog.Info("payment workflow signal accepted", "site", c.GetString("site_name"),
+		"event_id", event.ID, "intent_id", intent.ID, "source_doctype", intent.SourceDoctype,
+		"source_id", intent.SourceID, "state", intent.State, "matched_workflows", matched,
+		"signal_accept_duration_ms", time.Since(started).Milliseconds())
+	return nil
 }
 
 func requestBaseURL(r *http.Request) string {

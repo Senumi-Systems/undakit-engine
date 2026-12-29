@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/senumi-systems/undakit-engine/contract"
@@ -100,14 +101,30 @@ func NewDefinitionClaimHandler(store ExecutionStore, instances InstanceRepositor
 	return &DefinitionClaimHandler{store: store, instances: instances, definitions: definitions, catalog: catalog, schemas: schemas, identities: identities, conditions: conditions, evaluator: evaluator, external: external, human: human}, nil
 }
 
-func (h *DefinitionClaimHandler) HandleClaim(ctx context.Context, claim Claim) error {
+func (h *DefinitionClaimHandler) HandleClaim(ctx context.Context, claim Claim) (resultErr error) {
 	if h == nil || ctx == nil {
 		return fmt.Errorf("workflow definition claim handler is not configured")
 	}
+	started := time.Now()
+	definitionID := ""
+	subjectID := ""
+	stepKind := ""
+	defer func() {
+		attrs := []any{"tenant_id", claim.Tenant, "workflow_instance_id", claim.InstanceID,
+			"definition_id", definitionID, "step_id", claim.StepID, "step_kind", stepKind,
+			"subject_id", subjectID, "attempt", claim.Attempt, "duration_ms", time.Since(started).Milliseconds()}
+		if resultErr != nil {
+			slog.Warn("workflow step finished", append(attrs, "result", "error")...)
+			return
+		}
+		slog.Info("workflow step finished", append(attrs, "result", "success")...)
+	}()
 	instance, err := h.instances.GetInstance(ctx, claim.Tenant, claim.InstanceID)
 	if err != nil {
 		return fmt.Errorf("load claimed workflow instance: %w", err)
 	}
+	definitionID = string(instance.DefinitionID)
+	subjectID = instance.Subject.ID
 	if instance.Status != contract.InstanceRunning || instance.CurrentStep != claim.StepID || instance.Revision != claim.Revision {
 		return contract.NewError(contract.CodeConflict, "claimed workflow instance no longer matches its step")
 	}
@@ -125,6 +142,10 @@ func (h *DefinitionClaimHandler) HandleClaim(ctx context.Context, claim Claim) e
 	if !found {
 		return contract.NewError(contract.CodeConflict, "claimed step is absent from the pinned workflow definition")
 	}
+	stepKind = string(step.Kind)
+	slog.Info("workflow step started", "tenant_id", claim.Tenant, "workflow_instance_id", claim.InstanceID,
+		"definition_id", definitionID, "step_id", claim.StepID, "step_kind", stepKind,
+		"subject_id", subjectID, "attempt", claim.Attempt)
 	switch step.Kind {
 	case contract.StepAction:
 		return h.handleAction(ctx, claim, instance, definition, step)
