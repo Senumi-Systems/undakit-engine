@@ -682,9 +682,11 @@ func (h *Handler) HandleDelete(c *gin.Context) {
 
 // docToMap converts a Document to a map for JSON serialization, including system fields.
 func docToMap(doc *doctype.Document, dt *doctype.DocType, registry *doctype.Registry, requestedFields []string) map[string]any {
-	result := make(map[string]any, len(dt.DataFields())+2)
+	result := make(map[string]any, len(dt.DataFields())+4)
 	result["name"] = doc.Name
 	result["doc_status"] = doc.DocStatus
+	result["creation"] = doc.Get("creation")
+	result["modified"] = doc.Get("modified")
 	// Offline clients must echo this token to the kernel's expected_version
 	// field. It is derived from the same value checked inside the write transaction.
 	result["_version"] = kernel.CanonicalVersion(doc.Get("modified"))
