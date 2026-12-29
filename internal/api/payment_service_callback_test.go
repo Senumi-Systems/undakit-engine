@@ -18,6 +18,8 @@ import (
 	"github.com/senumi-systems/undakit-engine/internal/db"
 	"github.com/senumi-systems/undakit-engine/internal/payment"
 	"github.com/senumi-systems/undakit-engine/internal/secret"
+	"github.com/senumi-systems/undakit-engine/internal/sweep"
+	"github.com/senumi-systems/undakit-engine/internal/tenantruntime"
 )
 
 type unknownServiceProvider struct{}
@@ -61,14 +63,20 @@ func TestPaymentServiceCallbackUsesSignedIntentID(t *testing.T) {
 	oldFactory := PaymentServiceFactory
 	PaymentServiceFactory = func(*sql.DB, db.Dialect) *payment.Service { return service }
 	t.Cleanup(func() { PaymentServiceFactory = oldFactory })
+	signals := &captureWorkflowSignals{}
+	wake := sweep.NewWake()
+	wakeCh := wake.Subscribe()
+	runtime := NewSiteRuntimeServices()
+	runtime.Replace("s1", SiteRuntimeService{WorkflowSignals: signals, Wakes: tenantruntime.WakeSet{HumanWait: wake}})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set("site_name", "s1")
+		c.Set("site_id", "site-123")
 		c.Set("site_db", conn)
 		c.Set("site_db_type", "libsql")
 	})
-	router.POST("/webhooks/payment-service", (&Handler{}).HandlePaymentServiceCallback)
+	router.POST("/webhooks/payment-service", (&Handler{RuntimeServices: runtime}).HandlePaymentServiceCallback)
 	body := `{"event_id":"evt-1","intent_id":"` + intent.ID + `","provider":"daraja","state":"succeeded","provider_reference":"RCPT-1"}`
 	mac := hmac.New(sha256.New, []byte("local-callback-secret"))
 	_, _ = mac.Write([]byte(body))
@@ -82,6 +90,14 @@ func TestPaymentServiceCallbackUsesSignedIntentID(t *testing.T) {
 	got, err := service.Get(context.Background(), "s1", intent.ID)
 	if err != nil || got.State != payment.StateConfirmed || got.ProviderReference != "RCPT-1" {
 		t.Fatalf("callback intent = %+v, %v", got, err)
+	}
+	if len(signals.signals) != 1 {
+		t.Fatalf("workflow signals=%d, want one", len(signals.signals))
+	}
+	select {
+	case <-wakeCh:
+	default:
+		t.Fatal("payment callback did not wake event-wait recovery")
 	}
 
 	bad := httptest.NewRequest(http.MethodPost, "/webhooks/payment-service", strings.NewReader(body))

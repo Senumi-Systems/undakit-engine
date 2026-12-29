@@ -679,6 +679,11 @@ func (h *Handler) HandlePaymentServiceCallback(c *gin.Context) {
 	} else if err := h.acceptPaymentWorkflowOutcome(c, it); err != nil {
 		internalError(c, "payment workflow signal failed", err)
 		return
+	} else {
+		// Payment outcome signals must first be matched against waiting
+		// workflows. The recovery worker wakes workflow execution after it
+		// resumes a matching instance.
+		RuntimeServiceForContext(c, h.RuntimeServices, site).Wakes.HumanWait.Signal()
 	}
 	c.JSON(http.StatusOK, gin.H{"result": result})
 }
