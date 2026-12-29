@@ -81,7 +81,7 @@ func (h *Handler) HandleExport(c *gin.Context) {
 	}
 	siteName := c.GetString("site_name")
 	services := h.runtimeService(c, siteName)
-	if services.Mailer == nil || !services.Mailer.Configured() {
+	if !services.ExportEmailEnabled && !services.Mailer.Configured() {
 		writeError(c, http.StatusConflict, "email.not_configured", "Outbound email is not configured for this workspace", nil)
 		return
 	}
@@ -170,7 +170,7 @@ func (h *Handler) HandleReportExport(c *gin.Context) {
 		return
 	}
 	services := h.runtimeService(c, c.GetString("site_name"))
-	if services.Mailer == nil || !services.Mailer.Configured() {
+	if !services.ExportEmailEnabled && !services.Mailer.Configured() {
 		writeError(c, http.StatusConflict, "email.not_configured", "Outbound email is not configured for this workspace", nil)
 		return
 	}

@@ -457,6 +457,13 @@ func runServe() error {
 		return err
 	}
 	engineConfig := engine.Config{
+		ExportEmailSidecar: engine.ExportEmailSidecarConfig{
+			Endpoint:   os.Getenv("UNDAKIT_EXPORT_EMAIL_SIDECAR_URL"),
+			TenantID:   os.Getenv("UNDAKIT_EXPORT_EMAIL_SIDECAR_TENANT_ID"),
+			ProviderID: os.Getenv("UNDAKIT_EXPORT_EMAIL_SIDECAR_PROVIDER_ID"),
+			TokenFile:  os.Getenv("UNDAKIT_EXPORT_EMAIL_SIDECAR_TOKEN_FILE"),
+			CAFile:     os.Getenv("UNDAKIT_EXPORT_EMAIL_SIDECAR_CA_FILE"),
+		},
 		Telemetry: telemetryConfig, DBDriver: sc.DBType, DBDSN: sc.DBDSN, DBDialect: common.DBType,
 		RawCellID: localDeploymentID, Common: common, BinaryVersion: Version,
 		TenantConcurrency: 8, RetirementLimit: retirementLimit, MaxResidentTenants: uint32(maxResidentTenants),

@@ -39,6 +39,7 @@ type Config struct {
 	DBDialect               string
 	RawCellID               string
 	Common                  *site.CommonConfig
+	ExportEmailSidecar      ExportEmailSidecarConfig
 	BinaryVersion           string
 	TenantConcurrency       uint16
 	MaxResidentTenants      uint32
@@ -137,6 +138,10 @@ func newEngine(ctx context.Context, config Config, deps engineAssemblyDependenci
 	}
 	if config.Common == nil || config.ResolveStorage == nil {
 		return nil, errors.New("Engine common config and storage resolver are required")
+	}
+	exportEmail, err := newExportEmailSidecar(config.ExportEmailSidecar)
+	if err != nil {
+		return nil, fmt.Errorf("configure export email sidecar: %w", err)
 	}
 	if err := auth.ValidatePublicAppBaseURL(config.PublicAppBaseURL); err != nil {
 		return nil, fmt.Errorf("configure public application base URL: %w", err)
@@ -290,7 +295,7 @@ func newEngine(ctx context.Context, config Config, deps engineAssemblyDependenci
 		Resources: resources,
 		Services: TenantServiceConfig{
 			ProcessContext: processCtx, Analytics: analyticsConfig, CloudRelay: relay, CloudUsage: config.CloudUsage, AnalyticsQueueAdmission: resources.AnalyticsQueueAdmission,
-			SchedulerHandlerFactory: config.SchedulerHandlerFactory, SchedulerExecutionResolverFactory: config.SchedulerExecutionResolverFactory, Mailer: mailer,
+			SchedulerHandlerFactory: config.SchedulerHandlerFactory, SchedulerExecutionResolverFactory: config.SchedulerExecutionResolverFactory, Mailer: mailer, ExportEmail: exportEmail,
 			NATS: shared.NATSProvider, ScriptRunner: shared.ScriptRunner, HTTPAllowlist: config.HTTPAllowlist, RealtimeAdmission: resources.RealtimeStreams,
 			SessionCacheBudget:  resources.SessionCacheBudget,
 			UploadAdmission:     resources.UploadAdmission,

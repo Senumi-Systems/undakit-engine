@@ -81,6 +81,7 @@ type TenantServiceConfig struct {
 	SchedulerHandlerFactory           ScheduledJobHandlerFactory
 	SchedulerExecutionResolverFactory ScheduledJobExecutionResolverFactory
 	Mailer                            *email.Sender
+	ExportEmail                       exportEmailSidecar
 	ResolveStorage                    func(*site.Config) (storage.Backend, error)
 	RegisterWorkerStart               func(func() error) error
 }
@@ -149,6 +150,8 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 	}
 	services := loaded.RuntimeServiceSnapshot()
 	services.Mailer, services.Wakes = config.Mailer, tenantruntime.NewWakeSet()
+	exportDelivery := config.ExportEmail.forTenant(loaded.SiteID, config.Mailer)
+	services.ExportEmailEnabled = exportDelivery != nil
 	services.CommandSchemas = config.ModuleSchemas
 	// Publish the in-progress bundle to the still-unpublished runtime so its
 	// single Close path can roll back any worker started by this installer.
@@ -624,8 +627,8 @@ func installTenantServices(config TenantServiceConfig, info site.DBSiteInfo, loa
 		}
 	}
 	loaded.RuntimeServices = &services
-	if config.Mailer != nil && config.Mailer.Configured() {
-		exportWorker := &emailjobs.Worker{Store: exportJobs, Site: loaded.Name, Mailer: config.Mailer}
+	if exportDelivery != nil {
+		exportWorker := &emailjobs.Worker{Store: exportJobs, Site: loaded.Name, TenantID: loaded.SiteID, Delivery: exportDelivery}
 		if err := registerTenantWorkerStart(config, func() error {
 			if !loaded.StartWorker(config.ProcessContext, func(ctx context.Context) {
 				if err := exportWorker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

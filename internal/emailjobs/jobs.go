@@ -12,7 +12,6 @@ import (
 
 	"github.com/senumi-systems/undakit-engine/contract"
 	"github.com/senumi-systems/undakit-engine/internal/db"
-	"github.com/senumi-systems/undakit-engine/internal/email"
 )
 
 const maxAttachmentBytes = 12 << 20
@@ -129,16 +128,42 @@ func (s *Store) Get(ctx context.Context, site, actor, id string) (Job, error) {
 	return job, nil
 }
 
+// DeliveryRequest contains the authorized payload selected from a durable job.
+// DeliveryID remains stable across restarts and unique across tenants.
+type DeliveryRequest struct {
+	DeliveryID  string
+	TenantID    string
+	To          string
+	Subject     string
+	TextBody    string
+	Attachments []Attachment
+}
+
+// Attachment is an in-memory payload passed to a delivery adapter.
+type Attachment struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+}
+
+// Delivery sends one already-authorized email job. Implementations must not
+// retry an ambiguous send automatically because SMTP cannot guarantee
+// deduplication from DeliveryID alone.
+type Delivery interface {
+	Send(context.Context, DeliveryRequest) error
+}
+
 type Worker struct {
 	Store        *Store
 	Site         string
-	Mailer       *email.Sender
+	TenantID     string
+	Delivery     Delivery
 	PollInterval time.Duration
 }
 
 func (w *Worker) Run(ctx context.Context) error {
-	if w == nil || w.Store == nil || w.Mailer == nil {
-		return errors.New("email job worker requires store and mailer")
+	if w == nil || w.Store == nil || w.Delivery == nil {
+		return errors.New("email job worker requires store and delivery")
 	}
 	interval := w.PollInterval
 	if interval <= 0 {
@@ -196,17 +221,38 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 	if claimed != 1 {
 		return true, nil
 	}
-	sendErr := w.Mailer.SendContext(ctx, &email.Message{
-		To: []string{job.Recipient}, Subject: job.Subject, TextBody: job.Body,
-		Attachments: []email.Attachment{{Filename: job.Filename, ContentType: job.ContentType, Data: job.Data}},
+	tenantID := w.TenantID
+	if tenantID == "" {
+		tenantID = job.Site
+	}
+	deliveryStarted := time.Now()
+	sendErr := w.Delivery.Send(ctx, DeliveryRequest{
+		DeliveryID: tenantID + "/" + job.ID,
+		TenantID:   tenantID,
+		To:         job.Recipient,
+		Subject:    job.Subject,
+		TextBody:   job.Body,
+		Attachments: []Attachment{{
+			Filename:    job.Filename,
+			ContentType: job.ContentType,
+			Data:        append([]byte(nil), job.Data...),
+		}},
 	})
+	deliveryDuration := time.Since(deliveryStarted)
 	status, code := "sent", ""
 	if sendErr != nil {
 		status, code = "outcome_unknown", "email.delivery_outcome_unknown"
 	}
-	_, updateErr := w.Store.db.ExecContext(context.WithoutCancel(ctx), db.Rebind(w.Store.dialect, `UPDATE _undakit_email_job SET status = ?, error_code = ?, data = ?, updated_at = ? WHERE site = ? AND id = ? AND status = 'sending'`), status, code, []byte{}, time.Now().UTC().Format(time.RFC3339Nano), w.Site, job.ID)
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, updateErr := w.Store.db.ExecContext(updateCtx, db.Rebind(w.Store.dialect, `UPDATE _undakit_email_job SET status = ?, error_code = ?, data = ?, updated_at = ? WHERE site = ? AND id = ? AND status = 'sending'`), status, code, []byte{}, time.Now().UTC().Format(time.RFC3339Nano), w.Site, job.ID)
 	if updateErr != nil {
 		return true, updateErr
 	}
+	level := slog.LevelDebug
+	if sendErr != nil {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, "export email delivery recorded", "job_id", job.ID, "status", status, "duration", deliveryDuration)
 	return true, nil
 }

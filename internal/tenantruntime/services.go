@@ -62,6 +62,7 @@ type Services struct {
 	}
 	EventBus                  eventstream.Bus
 	Mailer                    *email.Sender
+	ExportEmailEnabled        bool
 	AnalyticsRelay            *cloudrelay.Relay
 	Realtime                  *natsprovider.Provider
 	ScriptStore               *script.Store
